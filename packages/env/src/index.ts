@@ -297,7 +297,8 @@ export function resolveFileSecrets(raw: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
       if (value) resolved[name] = value;
     } catch (err) {
       throw new Error(
-        `[env] No se pudo leer ${name}_FILE (${file}): ${err instanceof Error ? err.message : String(err)}`
+        `[env] No se pudo leer ${name}_FILE (${file}): ${err instanceof Error ? err.message : String(err)}`,
+        { cause: err }
       );
     }
   }
