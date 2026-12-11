@@ -15,6 +15,8 @@ translation of the English one.
   or an event, debugging, and the test commands.
 - [Deployment](deployment.md): the Compose stacks, ports, TLS, secrets, migrations, and the
   requirements for Kubernetes or another orchestrator.
+- [Kubernetes](kubernetes.md): Kustomize base and overlays, external database contract, probes,
+  network policies, and the limitations of the provided manifests.
 
 ## Understand the system
 
@@ -37,6 +39,7 @@ translation of the English one.
 - [ADR 014: inventory lifecycle](adr/014-ciclo-inventario.md) (Proposed, largely implemented)
 - [ADR 015: open-source governance](adr/015-open-source-gobernanza.md) (Proposed)
 - [ADR 016: portable deployment](adr/016-despliegue-portable.md) (Proposed)
+- [ADR 017: canonical resource contracts and catalog inbox](adr/017-contrato-canonico-y-bandeja-catalogo.md)
 
 ## Operate and test
 
@@ -49,6 +52,7 @@ translation of the English one.
 
 ## Project policy
 
+- [Release process](release.md): SemVer tags, GHCR images, SBOMs, provenance, and known limits.
 - [Contributing](../CONTRIBUTING.md)
 - [Code of conduct](../CODE_OF_CONDUCT.md)
 - [Security policy](../SECURITY.md)
