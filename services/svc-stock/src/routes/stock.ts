@@ -1,9 +1,17 @@
 import type { FastifyInstance } from "fastify";
 import { randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
-import { pool } from "../db/pool.js";
+import { pool, rollbackTransaction } from "../db/pool.js";
 import { publishEvent, EVENTS } from "../events/publisher.js";
 import { requireAuth, requireRole } from "../plugins/auth.js";
+import {
+  mapMovimientoStock,
+  mapStockItem,
+  MOVIMIENTO_SELECT_COLUMNS,
+  STOCK_SELECT_COLUMNS,
+  type MovimientoDbRow,
+  type StockDbRow,
+} from "../domain/stock.mapper.js";
 import {
   getIdempotent,
   hashBody,
@@ -11,7 +19,7 @@ import {
   removeExpiredIdempotencyKey,
   saveIdempotent,
 } from "../plugins/idempotency.js";
-import { tipoAlertaStock } from "../domain/stock-policy.js";
+import { ajusteDesbordaInteger, tipoAlertaStock } from "../domain/stock-policy.js";
 
 const STOCK_UMBRAL = Number(process.env.STOCK_ALERTA_UMBRAL ?? 10);
 
@@ -88,8 +96,8 @@ export async function stockRoutes(app: FastifyInstance) {
       };
       const offset = (page - 1) * pageSize;
 
-      const { rows } = await pool.query(
-        `SELECT producto_id, sku, disponible, reservado, total, actualizado_en
+      const { rows } = await pool.query<StockDbRow>(
+        `SELECT ${STOCK_SELECT_COLUMNS}
          FROM stock
          ORDER BY sku, producto_id
          LIMIT $1 OFFSET $2`,
@@ -99,7 +107,7 @@ export async function stockRoutes(app: FastifyInstance) {
       const { rows: count } = await pool.query("SELECT COUNT(*) AS total FROM stock");
 
       return {
-        data: rows,
+        data: rows.map(mapStockItem),
         meta: {
           total: Number(count[0].total),
           page,
@@ -128,7 +136,10 @@ export async function stockRoutes(app: FastifyInstance) {
     async (req, reply) => {
       const { productoId } = req.params as { productoId: string };
 
-      const { rows } = await pool.query("SELECT * FROM stock WHERE producto_id = $1", [productoId]);
+      const { rows } = await pool.query<StockDbRow>(
+        `SELECT ${STOCK_SELECT_COLUMNS} FROM stock WHERE producto_id = $1`,
+        [productoId]
+      );
 
       if (rows.length === 0) {
         return reply.status(404).send({
@@ -139,7 +150,7 @@ export async function stockRoutes(app: FastifyInstance) {
         });
       }
 
-      return { data: rows[0] };
+      return { data: mapStockItem(rows[0]) };
     }
   );
 
@@ -200,6 +211,17 @@ export async function stockRoutes(app: FastifyInstance) {
       const { productoId } = req.params as { productoId: string };
       const { delta, motivo } = req.body as { delta: number; motivo: string };
 
+      // Un ajuste sin cambio no es un movimiento: aceptarlo generaría una fila
+      // en el ledger y un evento `stock.ajustado` que no reflejan nada real.
+      if (delta === 0) {
+        return reply.status(400).send({
+          error: "ValidationError",
+          message: "delta debe ser distinto de 0: un ajuste sin cambio no es un movimiento",
+          statusCode: 400,
+          timestamp: new Date().toISOString(),
+        });
+      }
+
       const client = await pool.connect();
       let committed = false;
       try {
@@ -229,7 +251,7 @@ export async function stockRoutes(app: FastifyInstance) {
         );
 
         if (rows.length === 0) {
-          await client.query("ROLLBACK");
+          await rollbackTransaction(client);
           return reply.status(404).send({
             error: "NotFound",
             message: `Stock no encontrado para producto ${productoId}`,
@@ -240,7 +262,7 @@ export async function stockRoutes(app: FastifyInstance) {
 
         const nuevoDisponible = rows[0].disponible + delta;
         if (nuevoDisponible < 0) {
-          await client.query("ROLLBACK");
+          await rollbackTransaction(client);
           return reply.status(409).send({
             error: "Conflict",
             message: `El ajuste resultaría en stock negativo (actual: ${rows[0].disponible}, delta: ${delta})`,
@@ -248,11 +270,22 @@ export async function stockRoutes(app: FastifyInstance) {
             timestamp: new Date().toISOString(),
           });
         }
+        if (ajusteDesbordaInteger(rows[0].disponible, delta)) {
+          await rollbackTransaction(client);
+          return reply.status(400).send({
+            error: "ValidationError",
+            message:
+              `El ajuste desborda el máximo entero de stock (máximo 2147483647, ` +
+              `actual: ${rows[0].disponible}, delta: ${delta})`,
+            statusCode: 400,
+            timestamp: new Date().toISOString(),
+          });
+        }
 
-        const { rows: updated } = await client.query(
+        const { rows: updated } = await client.query<StockDbRow>(
           `UPDATE stock SET disponible = disponible + $1, actualizado_en = NOW()
            WHERE producto_id = $2
-           RETURNING *`,
+           RETURNING ${STOCK_SELECT_COLUMNS}`,
           [delta, productoId]
         );
 
@@ -271,7 +304,7 @@ export async function stockRoutes(app: FastifyInstance) {
           client
         );
 
-        const responseBody = { data: updated[0] };
+        const responseBody = { data: mapStockItem(updated[0]) };
         if (idemCtx) {
           await saveIdempotent(idemCtx, requestHash, 200, responseBody, client);
         }
@@ -286,7 +319,7 @@ export async function stockRoutes(app: FastifyInstance) {
 
         return responseBody;
       } catch (err) {
-        if (!committed) await client.query("ROLLBACK");
+        if (!committed) await rollbackTransaction(client);
         throw err;
       } finally {
         client.release();
@@ -324,8 +357,8 @@ export async function stockRoutes(app: FastifyInstance) {
       };
       const offset = (page - 1) * pageSize;
 
-      const { rows } = await pool.query(
-        `SELECT id, tipo, delta, referencia_id, motivo, creado_en
+      const { rows } = await pool.query<MovimientoDbRow>(
+        `SELECT ${MOVIMIENTO_SELECT_COLUMNS}
          FROM movimientos_stock
          WHERE producto_id = $1
          ORDER BY creado_en DESC, id DESC
@@ -339,7 +372,7 @@ export async function stockRoutes(app: FastifyInstance) {
       );
 
       return {
-        data: rows,
+        data: rows.map(mapMovimientoStock),
         meta: {
           total: Number(count[0].total),
           page,
