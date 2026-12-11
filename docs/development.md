@@ -23,8 +23,8 @@ make doctor
 ## First setup
 
 ```bash
-git clone <your-fork-url> inventory-erp
-cd inventory-erp
+git clone <your-fork-url> stockwright
+cd stockwright
 npm ci
 cp .env.example .env
 npm run build:packages
@@ -64,7 +64,7 @@ services/
   svc-auth/               dashboard login and sessions
 dashboard/                React 18 + Vite SPA, separate npm project
 nginx/                    edge config and local certificate generator
-observability/            Prometheus, Alertmanager, Grafana, Loki, Tempo, OTel
+observability/            Prometheus, Alertmanager, Grafana, Loki, Tempo, OTel, Alloy
 tests/
   e2e/                    Jest + Supertest flow tests
   integration/            testcontainers tests live under services/*/test
@@ -85,6 +85,19 @@ make demo
 Builds and starts the base stack, seeds data, creates one order, and prints the dashboard URL. Use
 this when you want to see the system work without configuring a user first. The demo defaults are
 local only.
+
+nginx publishes host ports 80 and 443 by default. If either is already in use, remap them through
+`ERP_HTTP_PORT` and `ERP_HTTPS_PORT` (values 1-65535) and set the same variables for every later
+command:
+
+```bash
+ERP_HTTP_PORT=8880 ERP_HTTPS_PORT=8443 make demo
+# Dashboard: https://localhost:8443, API: https://localhost:8443/api/v1
+ERP_HTTP_PORT=8880 ERP_HTTPS_PORT=8443 make doctor
+```
+
+`scripts/demo.sh` derives all of its URLs from these variables, and `make doctor` reports the
+effective ports. The variable can also live in `.env`, which Compose and the scripts read.
 
 ### Development with hot reload
 

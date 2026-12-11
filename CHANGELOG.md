@@ -78,16 +78,146 @@ This section collects the open-source readiness work and the domain contract cha
 - The stock movement history requires authentication.
 - API keys remain constant-time compared and scoped; read-only keys cannot reach admin routes.
 
+### Second iteration (2026-11-29)
+
+**Added**
+
+- Catalog event inbox: `catalogo_eventos_pendientes` buffers `producto.actualizado` and
+  `producto.eliminado` that arrive before `producto.creado`, then replays them in producer order
+  instead of losing them in the DLQ. The retention job clears orphaned entries after seven days.
+- Producer-side `actualizadoEn` on `producto.*` events; the projection stores it as
+  `source_updated_at` and rejects older deliveries.
+- `CATALOG_MAX_STALENESS_MS` (default `0`, disabled) and an optional `versionPrecio` per order line
+  (409 when the client priced against a different price version).
+- Kustomize base and `local`/`prod` overlays under `deploy/k8s/`, with probes, network policies,
+  disruption budgets, an Ingress, and [docs/kubernetes.md](docs/kubernetes.md).
+- Release workflow that publishes six multi-arch images to GHCR with BuildKit provenance and SBOM
+  attestations, uploads SPDX SBOMs, and creates the GitHub Release. CodeQL runs on push, PR, and a
+  weekly schedule. See [docs/release.md](docs/release.md).
+- `ERP_HTTP_PORT` and `ERP_HTTPS_PORT` make the published nginx ports configurable (defaults 80 and
+  443), which allows `make demo` on hosts where those ports are taken.
+- ADR 017 for the canonical resource contracts and the catalog inbox.
+
+**Changed**
+
+- Products, stock, movements, and alerts now use canonical camelCase responses from
+  `@erp/shared-types`. The dashboard reads `creadoEn`/`actualizadoEn`/`nivelActual`; the old
+  database-shaped responses are gone.
+- Reviewed major upgrades: Zod 4, OpenTelemetry SDK 0.301 with resources 3.x, Bull Board 9,
+  `@fastify/swagger-ui` 6, Vitest 4, and Testcontainers 12. The unused `@pact-foundation/pact`
+  dependency was removed and npm overrides pin patched versions of transitive dev tooling.
+
+**Fixed**
+
+- The catalog price version is compared numerically; node-postgres returns `BIGINT` as a string, so
+  a correct client `versionPrecio` used to receive a spurious 409.
+- `scripts/restore-drill.sh` resolves the backup directory to an absolute path, because Docker bind
+  mounts reject the relative path used in the documented invocation.
+- The nginx admin locations rewrite the service prefix before proxying, so
+  `/admin/ordenes/outbox-dlq` reaches `/admin/outbox-dlq` instead of a 404. Bull Board is reachable
+  again at `/admin/ordenes/queues` behind the admin key.
+- A real end-to-end demo and a restore drill from live 4-database dumps were executed and recorded
+  (18/18 E2E tests, four dumps restored with matching row counts).
+
+**Security**
+
+- `npm audit --omit=dev` (root workspace) reports no high or critical findings; five moderate
+  findings remain in the OpenTelemetry GCP detector and Bull Board's static-file plugin. The full
+  tree (including dev dependencies) also has no high or critical findings; ten moderate findings
+  remain, mostly in Testcontainers' archiver chain and the same glob/minimatch pair. The dashboard
+  has a separate lockfile: `npm --prefix dashboard audit --omit=dev` reports two moderate findings
+  (`react-router`, `react-router-dom`) and no high or critical. Counts measured on 2026-12-01. CI
+  now audits both trees and fails only on high or critical findings.
+
+**Documented gaps after this iteration**
+
+- `make demo` was executed with alternate ports, not on ports 80/443.
+- The Kubernetes manifests are schema-validated and rendered, but not applied to a live cluster.
+- The release workflow has not run on GitHub Actions; actions are pinned to commit SHAs.
+- No tagged release, image signing, or in-cluster database has been produced yet.
+
+### Third iteration (2026-12-01)
+
+**Added**
+
+- Real Loki pipeline: Grafana Alloy discovers the Compose stack through the Docker socket and ships
+  stdout/stderr to Loki with a `service` label. CI starts Loki and Alloy and asserts the label, so
+  the Grafana log panels and the runbook now have a producer.
+- Shared `@erp/db` and `@erp/outbox-relay` workspaces. The four copies of the pool and the outbox
+  relay are one implementation now, and migrations are discovered from `migrations/*.sql` instead
+  of hand-maintained lists (applied version names are unchanged).
+- `promtool test rules` fixtures, a dashboard-metric contract check, an `actionlint` step, a
+  `kustomize build | kubeconform -strict` job, and a critical-level audit of the dashboard
+  dependencies in CI.
+- HTTP boundary tests (`app.inject`) for auth, roles, and schemas in the three services;
+  integration tests for currency propagation, both retention jobs, and `ALLOW_DEV_AUTH`; a Redis
+  outage chaos script.
+- The dashboard Stock page reads real stock levels from `GET /api/v1/stock` (paginated) instead of
+  deriving them from low-stock alerts.
+
+**Changed**
+
+- `ALLOW_DEV_AUTH` is an explicit opt-in (default `false`) and the development overlay sets it to
+  `true`. Without a session or API key, an instance whose `NODE_ENV` is unset now fails closed.
+- API key configuration is validated: an explicit `role` cannot exceed its `scopes`.
+- `producto.creado`, `producto.actualizado`, and `orden.creada` reject currency codes that are not
+  three uppercase ISO-4217 letters.
+- Zero-delta stock adjustments return 400 instead of writing a no-op movement and event.
+- The database circuit breaker no longer wraps `BEGIN`/`COMMIT`/`ROLLBACK`, and `57014`
+  (`statement_timeout`) is no longer classified as an infrastructure outage.
+- Queue and worker `error` events are logged and counted instead of crashing the process.
+- The production Compose overlay fails fast without `REDIS_PASSWORD`; Redis requires it and every
+  consumer receives it.
+- Internal service ports are fixed on 3001-3005; `PORT_*` left the configuration contract because
+  changing them never worked end to end.
+- nginx limits concurrent SSE connections, caches hashed assets immutably, revalidates
+  `index.html`, and emits a single framing policy at the edge.
+- Kustomize images use the release registry path (`ghcr.io/<owner>/<repo>/<svc>`); CI renders the
+  base and overlays and validates them against Kubernetes 1.30 schemas.
+- `docs/testing.md`, the configuration reference, the README deployment claims, and the dependency
+  advisory snapshot were corrected to match the code.
+
+**Fixed**
+
+- A stock-saga cancellation now persists `cancelada_en`, `motivo_cancelacion`, and
+  `cancelada_por='sistema:saga-stock'`, so system cancellations are as auditable as HTTP ones.
+- A late cancellation no longer flips already-consumed reservations to `liberada` without returning
+  stock.
+- Resolving an alert by hand emits `stock.alerta.resuelta` and returns 409 while the level is still
+  below the threshold, so an empty SKU cannot be silenced.
+- The rollback path no longer returns a pooled client with an open transaction when the breaker is
+  open.
+- Retention purges resolved SLA rows and old cancelled-order markers; the movement ledger and
+  pending rows stay.
+- The DLQ alert and panel use `events_dlq_total`; the previous expression counted normal retries.
+
+**Security**
+
+- `npm audit --omit=dev` reports no high or critical findings: 7 moderate in the root production
+  tree, 12 moderate in the full tree, and 2 moderate in the dashboard. Snapshot measured on
+  2026-12-01; CI audits both trees and fails only on high or critical findings.
+
+**Documented gaps after this iteration**
+
+- Active reservations have no TTL: an order that is never shipped still holds stock. Releasing it
+  needs a product decision and a new event, so it is deferred.
+- Route-level scope enforcement (`requireScope`) is not wired; roles gate writes and scopes shape
+  the derived role.
+- `eventos_emitidos` is an append-only mirror; the outbox is the source of truth and the mirror is
+  not updated on publication.
+- The K8s manifests are rendered and schema-validated, not applied to a live cluster; the release
+  workflow has not run on GitHub Actions yet.
+- The Loki pipeline relies on the Docker socket and targets the Compose dev/demo overlay.
+
 ### Not included yet
 
 These are planned or documented gaps. They are not part of this release:
 
-- Locale-aware money formatting in the dashboard.
-- Separate migration job, published images, and Kubernetes manifests. The production Compose
-  overlay is included above but remains a single-host topology.
+- A tagged release, image signing (cosign), and a published SBOM artifact. The workflows exist but
+  have not run on GitHub Actions.
 - Internal TLS for PostgreSQL and Redis.
 - Multi-tenancy, OIDC, multi-currency conversion, warehouses, lots, and partial shipments.
-- A tagged release, signed images, and an SBOM.
+- An in-cluster PostgreSQL/Redis topology, PITR, and backup CronJobs.
 
 ## [1.0.0] - 2026-11-13
 

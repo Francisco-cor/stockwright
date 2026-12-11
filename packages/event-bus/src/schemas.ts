@@ -9,19 +9,40 @@ export const ProductoCreadoSchema = z.object({
     sku: z.string().min(1),
     nombre: z.string().min(1),
     precio: z.number().min(0),
-    moneda: z.string().length(3).optional(),
+    moneda: z
+      .string()
+      .regex(/^[A-Z]{3}$/, "moneda debe ser un código ISO-4217 de 3 letras mayúsculas")
+      .optional(),
     unidad: z.string().optional(),
     descripcion: z.string().optional(),
     activo: z.boolean().optional(),
+    actualizadoEn: z.string().optional(),
   }),
 });
 
-export const ProductoActualizadoSchema = z.object({
-  productoId: z.string().uuid(),
-  cambios: z.record(z.unknown()),
-});
+export const ProductoActualizadoSchema = z
+  .object({
+    productoId: z.string().uuid(),
+    cambios: z.record(z.string(), z.unknown()),
+    // Producer-side row timestamp: orders uses it to order out-of-order
+    // deliveries and to skip older snapshots.
+    actualizadoEn: z.string().optional(),
+  })
+  .superRefine((value, ctx) => {
+    const moneda = (value.cambios as Record<string, unknown>).moneda;
+    if (moneda !== undefined && (typeof moneda !== "string" || !/^[A-Z]{3}$/.test(moneda))) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["cambios", "moneda"],
+        message: "moneda debe ser un código ISO-4217 de 3 letras mayúsculas",
+      });
+    }
+  });
 
-export const ProductoEliminadoSchema = z.object({ productoId: z.string().uuid() });
+export const ProductoEliminadoSchema = z.object({
+  productoId: z.string().uuid(),
+  actualizadoEn: z.string().optional(),
+});
 
 export const OrdenCreadaSchema = z.object({
   orden: z.object({
@@ -37,7 +58,10 @@ export const OrdenCreadaSchema = z.object({
       })
     ),
     total: z.number(),
-    moneda: z.string().length(3).optional(),
+    moneda: z
+      .string()
+      .regex(/^[A-Z]{3}$/, "moneda debe ser un código ISO-4217 de 3 letras mayúsculas")
+      .optional(),
     creadaEn: z.string(),
     actualizadaEn: z.string().optional(),
   }),
