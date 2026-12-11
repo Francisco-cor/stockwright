@@ -18,7 +18,7 @@ import { randomUUID } from "node:crypto";
 import { isShuttingDown as _isShuttingDown, setShuttingDown } from "./state.js";
 import { createLogger, correlationStore, normalizeCorrelationId } from "@erp/logger";
 import { attachBusErrorHandler } from "@erp/event-bus";
-import "./config.js";
+import { config } from "./config.js";
 import {
   createMetrics,
   registerHttpMetrics,
@@ -87,7 +87,7 @@ async function bootstrap(): Promise<void> {
 
   await app.register(rateLimit, {
     global: true,
-    max: 200,
+    max: config.RATE_LIMIT_MAX,
     timeWindow: "1 minute",
     errorResponseBuilder: (_req, context) => ({
       error: "TooManyRequests",
