@@ -38,6 +38,7 @@ These variables are validated by `@erp/env` for `svc-productos`, `svc-ordenes`, 
 | `REDIS_PASSWORD`          | empty         | Yes with `docker-compose.prod.yml` | Optional in development. Also available as `REDIS_PASSWORD_FILE`; the production overlay fails fast when it is missing. |
 | `LOG_LEVEL`               | `info`        | No                                 | `fatal`, `error`, `warn`, `info`, `debug`, `trace`, or `silent`.                                                        |
 | `DB_POOL_MAX`             | `10`          | No                                 | 1 to 100 connections per service.                                                                                       |
+| `RATE_LIMIT_MAX`          | `200`         | No                                 | Requests per minute per client in the HTTP rate limit of `svc-productos`, `svc-ordenes`, `svc-obs`.                     |
 | `DB_STATEMENT_TIMEOUT_MS` | `5000`        | No                                 | 1000 to 60000.                                                                                                          |
 | `DB_IDLE_TX_TIMEOUT_MS`   | `30000`       | No                                 | 1000 to 120000.                                                                                                         |
 | `DB_QUERY_TIMEOUT_MS`     | `5000`        | No                                 | 1000 to 60000.                                                                                                          |
