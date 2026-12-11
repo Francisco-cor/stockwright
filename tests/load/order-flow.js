@@ -79,6 +79,9 @@ export default function () {
   });
   if (!ok) {
     failedOrders.add(1);
+    // Sin pausa, una VU con 429/5xx reintenta en bucle cerrado y convierte un
+    // fallo puntual en miles de peticiones por segundo.
+    sleep(1);
     return;
   }
 
@@ -91,6 +94,7 @@ export default function () {
   if (!result) {
     failedOrders.add(1);
     check(null, { "orden confirmada en <15s": () => false });
+    sleep(1);
     return;
   }
   if (result.estado === "cancelada") {
