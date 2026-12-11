@@ -71,6 +71,9 @@ const BaseEnvSchema = z
     // Usuarios del dashboard: [{ "username": "...", "role": "admin", "passwordHash": "scrypt$..." }]
     AUTH_USERS: z.string().optional(),
     DB_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
+    // Peticiones por minuto por cliente en el rate limit HTTP de cada servicio.
+    // El job de carga lo sube porque todo su tráfico llega desde una sola IP (nginx).
+    RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(1_000_000).default(200),
 
     // Servicio stock
     STOCK_ALERTA_UMBRAL: z.coerce.number().int().min(1).max(1000).default(10),
