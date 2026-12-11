@@ -52,7 +52,7 @@ images: `svc-productos`, `svc-ordenes`, `svc-stock`, `svc-obs`, `svc-auth`, and 
 For a manual build, the context is always the repository root:
 
 ```bash
-REGISTRY=ghcr.io/example/inventory-erp
+REGISTRY=ghcr.io/example/stockwright
 for svc in svc-productos svc-ordenes svc-stock svc-obs svc-auth; do
   docker buildx build --platform linux/amd64 --push \
     -t "$REGISTRY/$svc:1.0.0" -f "services/$svc/Dockerfile" .
@@ -61,15 +61,22 @@ docker buildx build --platform linux/amd64 --push \
   -t "$REGISTRY/dashboard:1.0.0" -f dashboard/Dockerfile .
 ```
 
-The base references `inventory-erp/<image>:0.1.0` placeholders. Override them in the overlay
-(`images:`) and pin digests before deploying:
+The base references `ghcr.io/example/stockwright/<image>:1.0.0` placeholders. The release
+workflow publishes `ghcr.io/<owner>/<repository>/<image>:<version>`, with the repository name
+lowercased (for example `ghcr.io/francisco-cor/stockwright/svc-productos`). Replace
+`example` and `stockwright` in the `prod` overlay (and in the base if you apply it directly),
+then pin digests before deploying:
 
 ```yaml
 images:
-  - name: inventory-erp/svc-ordenes
-    newName: ghcr.io/example/inventory-erp/svc-ordenes
+  - name: ghcr.io/example/stockwright/svc-ordenes
+    newName: ghcr.io/<owner>/<repository>/svc-ordenes
     digest: sha256:...
 ```
+
+`deploy/k8s/overlays/prod/kustomization.yaml` already overrides all six images with the same
+placeholder and tag, so the base and the overlay cannot drift. `kubectl kustomize` and
+`kubeconform -strict` run in the CI `k8s` job.
 
 ## Create the secrets
 
