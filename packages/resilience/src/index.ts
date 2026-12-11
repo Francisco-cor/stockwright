@@ -167,20 +167,40 @@ export class CircuitOpenError extends Error {
   }
 }
 
+/**
+ * Códigos que indican que el recurso de infraestructura no está disponible.
+ *
+ * La clasificación es exclusivamente por código: los mensajes son texto libre
+ * (y el de `57014` contiene "statement timeout") y no distinguen un fallo de
+ * red de un error de la propia consulta.
+ */
+const NETWORK_ERROR_CODES = new Set([
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "ETIMEDOUT",
+  "EPIPE",
+  "ENOTFOUND",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+]);
+
+/**
+ * Clase 57P de PostgreSQL: apagado del servidor/administrador. Es un fallo de
+ * infraestructura y merece abrir el circuito. `57014` (query_canceled por
+ * `statement_timeout`) queda fuera a propósito: es una consulta lenta, no una
+ * caída, y abrir el circuito global convertiría un problema de rendimiento en
+ * una caída total de la DB lógica.
+ */
+const INFRASTRUCTURE_SQL_STATES = new Set(["57P01", "57P02", "57P03"]);
+
 /** Errores que indican que el recurso de infraestructura no está disponible. */
 export function isInfrastructureFailure(error: unknown): boolean {
-  const value = error as { code?: unknown; message?: unknown };
+  const value = error as { code?: unknown } | null | undefined;
   const code = typeof value?.code === "string" ? value.code : "";
-  if (
-    code.startsWith("08") ||
-    ["ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "EPIPE"].includes(code)
-  ) {
-    return true;
-  }
-  const message = typeof value?.message === "string" ? value.message : String(error);
-  return /connection (terminated|refused|reset)|connect e|timeout|network is unreachable/i.test(
-    message
-  );
+  if (code.length === 0) return false;
+  if (code.startsWith("08")) return true;
+  if (NETWORK_ERROR_CODES.has(code)) return true;
+  return INFRASTRUCTURE_SQL_STATES.has(code);
 }
 
 /**
@@ -209,4 +229,29 @@ export async function waitForWithJitter(
     jitterFactor: 0.25,
     factor: 1.8,
   });
+}
+
+/**
+ * Acota una promesa con un límite de tiempo. Los probes de salud lo usan para
+ * responder 503 en cuanto una dependencia deja de contestar, en lugar de colgar
+ * el request hasta que nginx corte con 504. El loser de la carrera queda
+ * observado por `Promise.race`, así que un rechazo tardío no genera un
+ * unhandled rejection.
+ */
+export async function withTimeout<T>(
+  promise: Promise<T>,
+  ms: number,
+  label = "operation"
+): Promise<T> {
+  if (!Number.isFinite(ms) || ms <= 0) return promise;
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+    timer.unref?.();
+  });
+  try {
+    return await Promise.race([promise, timeout]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }

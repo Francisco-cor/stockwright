@@ -75,6 +75,34 @@ Out of scope:
 - PostgreSQL and Redis are not published publicly in the base stack. The Redis and database ports
   are bound to `127.0.0.1`.
 
+## Dependency posture (2026-12-01)
+
+Measured with the committed lockfiles on 2026-12-01:
+
+| Scope                      | Command                                   | Result                          |
+| -------------------------- | ----------------------------------------- | ------------------------------- |
+| Root workspace, production | `npm audit --omit=dev`                    | 7 moderate, 0 high, 0 critical  |
+| Root workspace, full tree  | `npm audit`                               | 12 moderate, 0 high, 0 critical |
+| Dashboard, production      | `npm --prefix dashboard audit --omit=dev` | 2 moderate, 0 high, 0 critical  |
+
+Counts are a point-in-time snapshot of the public advisory database (2026-12-01); the registry can
+add or change findings between runs.
+
+- The root production findings are `gaxios`/`gcp-metadata`/`rimraf` in the OpenTelemetry GCP
+  resource detector and `glob`/`minimatch` under the Bull Board static-file plugin. The full tree
+  adds the Testcontainers archiver chain (`archiver`, `archiver-utils`, `zip-stream`) and
+  `@testcontainers/postgresql`, which are development-only.
+- The dashboard findings are `react-router` and `react-router-dom`; the dashboard has its own
+  lockfile and is audited separately.
+- CI runs `npm audit --omit=dev --audit-level=critical` for the root workspace and for the
+  dashboard. A moderate advisory is recorded here and does not block a pull request; a high or
+  critical finding does.
+- Dependabot covers the root npm workspace, the dashboard, GitHub Actions, and Docker base images.
+  CI installs from `package-lock.json`; the release workflow emits BuildKit provenance and SBOM
+  attestations; CodeQL runs on push, pull request, and a weekly schedule.
+- The audit is a point-in-time signal, not a guarantee. A reachable vulnerability that the registry
+  database does not flag is still in scope for a report.
+
 ## Known limitations
 
 These are documented gaps, not surprises:
@@ -88,7 +116,9 @@ These are documented gaps, not surprises:
   user database, password reset, or account lockout beyond the login rate limit.
 - **No centralized audit log for admin actions.** Events and application logs are the record. They
   are not tamper-evident.
-- **No signed images or SBOM yet.** Verify the source commit and build your own images.
+- **Images are not signed yet.** The release workflow produces SBOMs and provenance attestations,
+  but cosign signing and a verification policy are not implemented. Verify the source commit and
+  build your own images if you need a trusted chain.
 - **No PITR in the repository scripts.** Use provider snapshots or WAL archiving.
 
 ## Hardening checklist for operators
@@ -102,7 +132,8 @@ These are documented gaps, not surprises:
 - Keep PostgreSQL and Redis on a private network. Require Redis authentication.
 - Store secrets in a secret manager or a file referenced by `*_FILE`; do not bake them into images.
 - Scrape `/metrics` internally. Do not publish it.
-- Run `npm audit --omit=dev --audit-level=critical` and review the result before a release.
+- Run `npm audit --omit=dev` in the root and in `dashboard/`, and review the moderate findings before
+  a release. CI fails on high or critical findings only.
 - Back up the databases and test a restore.
 - Monitor the DLQ and the outbox lag.
 
