@@ -186,12 +186,21 @@ jobs:
             exit 1
           }
           # Every Redis consumer receives the password (and Redis requires it).
+          # Parse the rendered config instead of grepping a fixed number of
+          # lines: the environment block grows over time and a line-window
+          # assertion silently stops finding the variable.
           for svc in svc-productos svc-ordenes svc-stock svc-obs; do
-            "${prod[@]}" config | grep -A20 "^  $svc:" | grep -q 'REDIS_PASSWORD: ci-check-redis-password' || {
-              echo "$svc no recibe REDIS_PASSWORD"
+            "${prod[@]}" config --format json \
+              | jq -e --arg svc "$svc" '.services[$svc].environment.REDIS_PASSWORD == "ci-check-redis-password"' >/dev/null || {
+                echo "$svc no recibe REDIS_PASSWORD"
+                exit 1
+              }
+          done
+          "${prod[@]}" config --format json \
+            | jq -e '.services.redis.environment.REDIS_PASSWORD == "ci-check-redis-password"' >/dev/null || {
+              echo "redis no exige REDIS_PASSWORD"
               exit 1
             }
-          done
       - name: Validate documented env contract
         run: node scripts/check-env-contract.mjs
       - name: Validate Grafana provisioning and dashboards
@@ -371,7 +380,24 @@ jobs:
           cache: "npm"
       - run: npm ci
       - run: npm run build:packages
+      # Binario fijado con curl en vez de grafana/setup-k6-action: sin
+      # k6-version, la action resuelve la última release con la API de GitHub
+      # y esa llamada falló por TLS en las corridas nocturnas. Va antes del
+      # stack para fallar en segundos y no después del build.
+      - name: Install k6
+        env:
+          K6_VERSION: "2.4.0"
+        run: |
+          curl -fsSL "https://github.com/grafana/k6/releases/download/v${K6_VERSION}/k6-v${K6_VERSION}-linux-amd64.tar.gz" \
+            | tar -xz -C "$RUNNER_TEMP"
+          sudo install -m 0755 "$RUNNER_TEMP/k6-v${K6_VERSION}-linux-amd64/k6" /usr/local/bin/k6
+          k6 version
       - name: Start stack
+        # Todo el tráfico de k6 entra por nginx como un solo cliente; con el
+        # límite por defecto (200/min por servicio) svc-ordenes responde 429
+        # al minuto y el test se desploma.
+        env:
+          RATE_LIMIT_MAX: "100000"
         run: docker compose up --build -d
       - name: Wait for health
         run: |
@@ -408,8 +434,6 @@ jobs:
           docker compose exec -T postgres-stock psql -v ON_ERROR_STOP=1 \
             -U stock_user -d stock_db \
             -c "UPDATE stock SET disponible = GREATEST(disponible, 1000000), reservado = 0 WHERE producto_id = '11111111-1111-4111-8111-111111111001';"
-      - name: Setup k6
-        uses: grafana/setup-k6-action@028f4093bd657dad286be8f4e983cda9b1f8ec4b # v1
       # Perfil CI reducido y determinista: nginx limita api a 50 r/s, así que
       # 50 VUs de order-flow + 100 de stock-contention saturarían el rate limit
       # y ensuciarían http_req_failed. Los thresholds del script se mantienen;
@@ -438,9 +462,9 @@ jobs:
           done
           # The base and the prod overlay must agree on the release image scheme.
           kubectl kustomize deploy/k8s/base \
-            | grep -q 'image: ghcr.io/example/inventory-erp/svc-productos:1.0.0'
+            | grep -q 'image: ghcr.io/example/stockwright/svc-productos:1.0.0'
           kubectl kustomize deploy/k8s/overlays/prod \
-            | grep -q 'image: ghcr.io/example/inventory-erp/svc-productos:1.0.0'
+            | grep -q 'image: ghcr.io/example/stockwright/svc-productos:1.0.0'
       - name: Validate with kubeconform
         run: |
           for target in base overlays/local overlays/prod; do
