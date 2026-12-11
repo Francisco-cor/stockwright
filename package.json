@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "ERP de inventario con event sourcing y observabilidad real",
+  "description": "Stockwright — event-driven inventory and orders ERP with an outbox, sagas and real observability",
   "workspaces": [
     "packages/*",
     "services/*",
@@ -46,7 +46,7 @@
     "eslint-config-prettier": "^9.1.0",
     "husky": "^9.1.0",
     "lint-staged": "^15.2.0",
-    "prettier": "^3.4.0",
+    "prettier": "^3.10.2",
     "typescript": "^5.7.0",
     "typescript-eslint": "^8.15.0"
   },
