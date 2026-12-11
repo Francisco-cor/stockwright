@@ -37,7 +37,8 @@ services:
       && npm run dev --workspace=@erp/svc-productos"
     environment:
       NODE_ENV: development
-      PORT: ${PORT_PRODUCTOS:-3001}
+      ALLOW_DEV_AUTH: "true"
+      PORT: "3001"
       DATABASE_URL: postgres://productos_user:productos_pass@postgres-productos:5432/productos_db
       REDIS_HOST: ${REDIS_HOST:-redis}
       REDIS_PORT: ${REDIS_PORT:-6379}
@@ -115,7 +116,8 @@ services:
       && npm run dev --workspace=@erp/svc-ordenes"
     environment:
       NODE_ENV: development
-      PORT: ${PORT_ORDENES:-3002}
+      ALLOW_DEV_AUTH: "true"
+      PORT: "3002"
       DATABASE_URL: postgres://ordenes_user:ordenes_pass@postgres-ordenes:5432/ordenes_db
       REDIS_HOST: ${REDIS_HOST:-redis}
       REDIS_PORT: ${REDIS_PORT:-6379}
@@ -192,7 +194,8 @@ services:
       && npm run dev --workspace=@erp/svc-stock"
     environment:
       NODE_ENV: development
-      PORT: ${PORT_STOCK:-3003}
+      ALLOW_DEV_AUTH: "true"
+      PORT: "3003"
       DATABASE_URL: postgres://stock_user:stock_pass@postgres-stock:5432/stock_db
       REDIS_HOST: ${REDIS_HOST:-redis}
       REDIS_PORT: ${REDIS_PORT:-6379}
@@ -268,7 +271,8 @@ services:
       && npm run dev --workspace=@erp/svc-obs"
     environment:
       NODE_ENV: development
-      PORT: ${PORT_OBS:-3004}
+      ALLOW_DEV_AUTH: "true"
+      PORT: "3004"
       DATABASE_URL: postgres://obs_user:obs_pass@postgres-obs:5432/obs_db
       REDIS_HOST: ${REDIS_HOST:-redis}
       REDIS_PORT: ${REDIS_PORT:-6379}
@@ -335,7 +339,8 @@ services:
       && npm run dev --workspace=@erp/svc-auth"
     environment:
       NODE_ENV: development
-      PORT: ${PORT_AUTH:-3005}
+      ALLOW_DEV_AUTH: "true"
+      PORT: "3005"
       JWT_SECRET: ${JWT_SECRET:-dev-jwt-secret-0123456789abcdef0123456789}
       ADMIN_API_KEY: ${ADMIN_API_KEY:-dev-admin-key-0123456789abcdef}
       AUTH_USERS: ${AUTH_USERS:-}
@@ -378,8 +383,8 @@ services:
   # ── nginx: TLS también en dev ─────────────────────────────────────────────
   nginx:
     ports:
-      - "80:80"
-      - "443:443"
+      - "${ERP_HTTP_PORT:-80}:80"
+      - "${ERP_HTTPS_PORT:-443}:443"
 
 volumes:
   erp-node-modules-productos:

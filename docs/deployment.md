@@ -26,7 +26,8 @@ The development file [`docker-compose.dev.yml`](../docker-compose.dev.yml) mount
 runs the services with `tsx watch`. It publishes the service ports on the host and the dashboard on
 3000 and 5173. The observability file
 [`docker-compose.observability.yml`](../docker-compose.observability.yml) adds Prometheus,
-Alertmanager, Grafana, Loki, Tempo, and the OpenTelemetry collector. The external-secrets overlays
+Alertmanager, Grafana, Loki, Tempo, the OpenTelemetry collector, and Grafana Alloy (the Docker log
+collector that feeds Loki). The external-secrets overlays
 replace plain secret values with `*_FILE` variables. The production overlay
 [`docker-compose.prod.yml`](../docker-compose.prod.yml) removes the demo certificate generator,
 stops publishing PostgreSQL and Redis on the host, requires external secrets, and mounts real
@@ -36,13 +37,14 @@ Host port map:
 
 | Host port              | Service       | Notes                                                                                                                          |
 | ---------------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| 80, 443                | nginx         | The public entry point in the base and dev stacks.                                                                             |
+| 80, 443                | nginx         | Public entry point in the base and dev stacks. Configurable with `ERP_HTTP_PORT`/`ERP_HTTPS_PORT`.                             |
 | 3000                   | dashboard     | Dev stack only. The base stack reaches it through nginx.                                                                       |
 | 3001 to 3005           | services      | Dev stack only. The base stack keeps them internal.                                                                            |
 | 5173                   | Vite          | Dev stack only.                                                                                                                |
 | 5433 to 5436           | PostgreSQL    | Bound to `127.0.0.1`, one port per data service.                                                                               |
 | 6379                   | Redis         | Bound to `127.0.0.1`.                                                                                                          |
 | 9090, 9093, 3100, 3200 | observability | Prometheus, Alertmanager, Loki, Tempo. Bound to `127.0.0.1`.                                                                   |
+| 12345                  | Alloy         | Log collector UI. Bound to `127.0.0.1`.                                                                                        |
 | 3005                   | Grafana       | Observability overlay. This collides with the dev `svc-auth` host port; do not run both stacks at once, or change one mapping. |
 | 4317, 4318             | OTLP          | Collector gRPC and HTTP.                                                                                                       |
 | 8888, 8889             | collector     | pprof and collector metrics.                                                                                                   |
@@ -76,6 +78,18 @@ does not modify `.env`.
 Open <https://localhost>. The certificate is self-signed, so the browser warns until you trust the
 local CA. The API is at <https://localhost/api/v1>. Stop the stack with `make down`, or destroy the
 volumes with `make down-v`.
+
+If host ports 80/443 are already taken, remap them. The script builds every URL from these values:
+
+```bash
+ERP_HTTP_PORT=8880 ERP_HTTPS_PORT=8443 make demo
+# Dashboard: https://localhost:8443
+# API: https://localhost:8443/api/v1
+# HTTP health: http://localhost:8880/health
+```
+
+`make doctor` and the curl examples below honor the same variables (set them in the environment or
+in `.env`). Only the host side changes: nginx keeps listening on 80/443 inside the container.
 
 The demo is safe to rerun. The seed uses fixed primary keys and upserts, and the demo order reuses
 the same idempotency key. A rerun does not create a second order. It does reset the seeded stock
@@ -131,6 +145,7 @@ overlay, in this order:
 
 ```bash
 export ERP_TLS_CERTS_DIR="$PWD/certs"   # contains server.crt and server.key
+export REDIS_PASSWORD="$(openssl rand -hex 32)"
 docker compose \
   -f docker-compose.yml \
   -f docker-compose.prod.yml \
@@ -138,15 +153,26 @@ docker compose \
   up -d
 ```
 
+`REDIS_PASSWORD` is mandatory with the production overlay: Compose interpolates it with
+`${REDIS_PASSWORD:?}`, so `docker compose config` (and therefore `up`) fails before starting any
+container when it is unset. The overlay configures Redis with `--requirepass`, passes the same
+variable to the four Redis consumers, and makes the Redis healthcheck authenticate. If you also
+apply `docker-compose.external-secrets.yml`, keep the `redis_password` Docker secret and the
+`REDIS_PASSWORD` environment variable in sync: the services prefer the plain variable, while the
+external-secrets Redis container reads the secret file.
+
 What the overlay changes:
 
 - It moves `certgen` to the `dev` profile, so a normal production start does not overwrite the
   certificate volume with a development CA.
 - nginx mounts `${ERP_TLS_CERTS_DIR:-./certs}` instead of the `nginx-certs` volume.
-- PostgreSQL and Redis no longer publish ports on the host. Only nginx keeps 80 and 443.
+- PostgreSQL and Redis no longer publish ports on the host. Only nginx keeps the public HTTP/HTTPS
+  ports (80/443 by default, configurable with `ERP_HTTP_PORT`/`ERP_HTTPS_PORT`).
 - The literal database passwords and `DATABASE_URL` values are unset. The external-secrets overlay
   supplies `POSTGRES_PASSWORD_FILE` and `DATABASE_URL_FILE`; without it the services fail at
   startup instead of silently using the demo passwords.
+- Redis requires authentication. `REDIS_PASSWORD` is interpolated with `:?`, so a missing value
+  aborts Compose instead of leaving Redis open on the internal network.
 - nginx depends only on the five services, not on `certgen`.
 - `ERP_CURRENCY` is interpolated for the four data services, defaulting to `USD`.
 
@@ -154,6 +180,21 @@ Prepare the external secret names listed in [Secrets](#secrets) before starting.
 still a single-host topology: PostgreSQL and Redis are containers on the same host, and there is no
 separate migration job. For a multi-host or managed-database deployment, use the
 [orchestrator requirements](#orchestrator-requirements).
+
+## Security headers and connection limits
+
+One component owns each policy, so a proxied response never carries contradictory duplicates:
+
+- The edge nginx sends the framing policy for the whole origin: a single `X-Frame-Options: DENY`
+  and a single `Content-Security-Policy` with `frame-ancestors 'none'`. The dashboard container no
+  longer emits either header; if you point `VITE_API_BASE` at another origin, add it to the edge
+  CSP `connect-src`.
+- The dashboard origin sets `Cache-Control: public, max-age=31536000, immutable` for the hashed
+  `/assets/` files, `no-cache` for `index.html` and the SPA fallback, and 404 (not the SPA shell)
+  for a missing asset. The edge passes these headers through.
+- `/api/v1/obs/events/stream` allows at most 5 concurrent SSE connections per IP
+  (`limit_conn sse 5`) plus the API rate limit with a short burst for reconnects. Excess
+  connections receive 429 instead of exhausting the nginx worker.
 
 ## Observability stack
 
@@ -168,6 +209,7 @@ URLs:
 - Grafana: <http://127.0.0.1:3005> (user `admin`, password from `GRAFANA_ADMIN_PASSWORD`)
 - Alertmanager: <http://127.0.0.1:9093>
 - Loki: <http://127.0.0.1:3100/ready>
+- Alloy: <http://127.0.0.1:12345> (log collection pipeline; see [runbook](runbook.md#logs-json-estructurados))
 - Tempo: <http://127.0.0.1:3200/status>
 
 There is no `admin/admin` default. Compose fails to start Grafana if `GRAFANA_ADMIN_PASSWORD` is
@@ -181,7 +223,8 @@ unset. The observability ports are bound to loopback. For the queries and alert 
 `certgen` creates a CA and a server certificate for `localhost`, `nginx`, `127.0.0.1`, and `::1`.
 The certificate is stored in the `nginx-certs` volume and mounted read-only into nginx at
 `/etc/nginx/certs`. nginx serves HTTPS on 443 and redirects HTTP to HTTPS, except for `/health*`,
-which stays available on port 80 for probes.
+which stays available on port 80 for probes. These are the container ports; on the host, publish
+them elsewhere with `ERP_HTTP_PORT`/`ERP_HTTPS_PORT` when 80/443 are taken.
 
 To make local Node clients trust the CA:
 
@@ -234,7 +277,9 @@ mounts the files at the declared paths), or write an equivalent file-based overl
 environment. This repository does not ship that alternative file.
 
 The base stack keeps development passwords for PostgreSQL and Redis. Do not deploy it with those
-values. To rotate the database passwords, update the PostgreSQL container variables and the
+values. The production overlay requires `REDIS_PASSWORD` in the environment; the external-secrets
+overlay's `redis_password` secret must contain the same value so the services (plain variable) and
+the Redis container (secret file) agree. To rotate the database passwords, update the PostgreSQL container variables and the
 matching service `DATABASE_URL` in the same deployment, then run the migration check.
 
 ## Migrations
@@ -261,9 +306,10 @@ prevents two processes from applying the same migration at once, but it does not
 
 ## Orchestrator requirements
 
-There is no Helm chart, Kubernetes manifest, or operator in this repository. The following
-requirements describe what a manifest must satisfy. They are a contract, not an installation
-guide.
+There is no Helm chart or operator in this repository. A reviewed Kustomize base and two overlays
+are provided in [`deploy/k8s/`](../deploy/k8s) and documented in [Kubernetes](kubernetes.md). The
+following requirements describe what any manifest must satisfy; they are the contract, not an
+installation guide.
 
 ### Images
 
@@ -272,7 +318,9 @@ Build one image per service from `services/<service>/Dockerfile`, and one for th
 containers expose 3001 to 3005; the dashboard exposes 3000. nginx uses its own image and the
 configuration in `nginx/nginx.conf`.
 
-There are no published images yet. Build them in your pipeline and pin the resulting digests.
+The release workflow publishes the six images to GHCR from a SemVer tag; see
+[Release](release.md). Build them with `docker buildx` if you do not use the workflow, and pin the
+resulting digests in the deployment overlay instead of floating tags.
 
 ### Environment
 
@@ -284,7 +332,8 @@ Set the service variables per workload. In production, at minimum:
 - `JWT_SECRET` with at least 32 characters
 - `ADMIN_API_KEY` or `API_KEYS` with keys of at least 32 characters
 - `AUTH_USERS` if the dashboard login is enabled
-- `REDIS_HOST`, `REDIS_PORT`, and `REDIS_PASSWORD` as required by the Redis provider
+- `REDIS_HOST`, `REDIS_PORT`, and `REDIS_PASSWORD` as required by the Redis provider (the Compose
+  production overlay requires `REDIS_PASSWORD` unconditionally)
 - `PRODUCTOS_SERVICE_URL` for `svc-ordenes`
 - `SSE_ADAPTER=redis` when `svc-obs` has more than one replica
 
@@ -299,7 +348,7 @@ another currency.
 | `svc-productos` | `GET /health/live` on 3001 | `GET /health/ready` on 3001 |
 | `svc-ordenes`   | `GET /health/live` on 3002 | `GET /health/ready` on 3002 |
 | `svc-stock`     | `GET /health/live` on 3003 | `GET /health/ready` on 3003 |
-| `svc-obs`       | `GET /health/live` on 3004 | `GET /health/ready` on 3004 |
+| `svc-obs`       | `GET /health` on 3004      | `GET /health` on 3004       |
 | `svc-auth`      | `GET /health` on 3005      | `GET /health` on 3005       |
 | nginx           | `GET /health/nginx` on 80  | `GET /health/nginx` on 80   |
 
@@ -326,9 +375,10 @@ use Services with those names or set the URLs explicitly:
 - `PRODUCTOS_HEALTH_URL`, `ORDENES_HEALTH_URL`, `STOCK_HEALTH_URL` for `svc-obs`
 - nginx upstreams or ingress routes for the five services and the dashboard
 
-The nginx configuration currently uses `resolver 127.0.0.11`, which is Docker's embedded DNS. On a
-different orchestrator, replace the resolver and the upstream names, or terminate at an ingress
-controller and route directly to the services.
+The Compose nginx configuration uses `resolver 127.0.0.11`, which is Docker's embedded DNS. The
+Kubernetes base vendors a copy with the cluster DNS resolver and unprivileged ports (8080/8443);
+review it when routing changes. On another orchestrator, replace the resolver and the upstream
+names, or terminate at an ingress controller and route directly to the services.
 
 ### Data and backups
 
@@ -369,14 +419,14 @@ ephemeral PostgreSQL containers without touching the running stack; run it with
 
 ## Troubleshooting
 
-| Symptom                                                  | Likely cause                                                        | Check                                                                                     |
-| -------------------------------------------------------- | ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `make demo` stops at startup                             | Port 80, 443, 5433 to 5436, or 6379 is taken                        | `make doctor`, then `ss -ltnp`                                                            |
-| Services exit with `[env] Invalid environment variables` | Missing `ADMIN_API_KEY`/`API_KEYS`, `JWT_SECRET`, or `DATABASE_URL` | `docker compose logs svc-ordenes`, [configuration](configuration.md)                      |
-| Dashboard login says disabled                            | `AUTH_USERS` is empty or `JWT_SECRET` is unset                      | `docker compose logs svc-auth`, `docker compose exec svc-auth printenv AUTH_USERS`        |
-| Browser certificate warning                              | The local CA is not trusted                                         | `bash scripts/export-dev-ca.sh`, then trust `nginx/certs/ca.crt`                          |
-| `401` or `403` from curl                                 | Missing or wrong `X-Api-Key`, or a read-only key used for a write   | Use the admin key for `/admin/*` and writes                                               |
-| `503 CatalogProjectionNotReady`                          | The product event has not reached `svc-ordenes`                     | Retry after a second; check `svc-ordenes` logs and the product outbox                     |
-| Outbox rows stay pending                                 | Redis unavailable or relay stopped                                  | `/health`; `docker compose logs svc-productos svc-ordenes svc-stock svc-obs`; check Redis |
-| `make dev` and `make obs-up` cannot run together         | Port 3005 is used by both `svc-auth` and Grafana                    | Stop one stack or change the port mapping                                                 |
-| Migration checksum error                                 | An applied SQL file was edited                                      | Restore the file from git; write a new migration instead                                  |
+| Symptom                                                  | Likely cause                                                                   | Check                                                                                     |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------- |
+| `make demo` stops at startup                             | Port 80/443 (`ERP_HTTP_PORT`/`ERP_HTTPS_PORT`), 5433 to 5436, or 6379 is taken | `make doctor`, then `ss -ltnp`                                                            |
+| Services exit with `[env] Invalid environment variables` | Missing `ADMIN_API_KEY`/`API_KEYS`, `JWT_SECRET`, or `DATABASE_URL`            | `docker compose logs svc-ordenes`, [configuration](configuration.md)                      |
+| Dashboard login says disabled                            | `AUTH_USERS` is empty or `JWT_SECRET` is unset                                 | `docker compose logs svc-auth`, `docker compose exec svc-auth printenv AUTH_USERS`        |
+| Browser certificate warning                              | The local CA is not trusted                                                    | `bash scripts/export-dev-ca.sh`, then trust `nginx/certs/ca.crt`                          |
+| `401` or `403` from curl                                 | Missing or wrong `X-Api-Key`, or a read-only key used for a write              | Use the admin key for `/admin/*` and writes                                               |
+| `503 CatalogProjectionNotReady`                          | The product event has not reached `svc-ordenes`                                | Retry after a second; check `svc-ordenes` logs and the product outbox                     |
+| Outbox rows stay pending                                 | Redis unavailable or relay stopped                                             | `/health`; `docker compose logs svc-productos svc-ordenes svc-stock svc-obs`; check Redis |
+| `make dev` and `make obs-up` cannot run together         | Port 3005 is used by both `svc-auth` and Grafana                               | Stop one stack or change the port mapping                                                 |
+| Migration checksum error                                 | An applied SQL file was edited                                                 | Restore the file from git; write a new migration instead                                  |

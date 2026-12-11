@@ -54,12 +54,12 @@ export interface Product {
   sku: string;
   nombre: string;
   descripcion?: string | null;
-  precio: number | string;
+  precio: number;
   moneda?: string;
   unidad: string;
   activo: boolean;
-  creado_en?: string;
-  actualizado_en?: string;
+  creadoEn: string;
+  actualizadoEn: string;
 }
 
 export type OrderAction = "enviar" | "entregar" | "cancelar";
