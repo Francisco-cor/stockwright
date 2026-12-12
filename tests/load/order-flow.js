@@ -106,7 +106,11 @@ export default function () {
   check(result, { confirmada: (r) => r.estado === "confirmada" || r.estado === "confirmed" });
 
   // 3. Verificar SSE vía polling de event_log (simula entrega)
-  const obsRes = http.get(`${BASE}/api/v1/obs/events?eventName=orden.confirmada&pageSize=5`);
+  // /api/v1/obs/events exige autenticación; sin la clave cada iteración suma un 401
+  // a http_req_failed (1 de cada ~8 peticiones) y sse_delivery nunca se registra.
+  const obsRes = http.get(`${BASE}/api/v1/obs/events?eventName=orden.confirmada&pageSize=5`, {
+    headers: { "X-Api-Key": API_KEY },
+  });
   if (obsRes.status === 200) {
     const obsBody = JSON.parse(obsRes.body);
     const found = obsBody.data?.some(
