@@ -83,6 +83,11 @@ updates:
     open-pull-requests-limit: 5
     commit-message:
       prefix: "build(deps-compose)"
+    # Prometheus stays on the 3.13 LTS line (supported until 2027-07-31):
+    # patch releases still arrive, minor releases do not.
+    ignore:
+      - dependency-name: "prom/prometheus"
+        update-types: ["version-update:semver-minor"]
     groups:
       compose-minor-patch:
         patterns: ["*"]
