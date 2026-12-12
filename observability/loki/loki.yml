@@ -23,12 +23,16 @@ query_range:
         enabled: true
         max_size_mb: 100
 
+# Loki 3 activa structured metadata por defecto y eso exige índice tsdb con
+# schema v13 (con boltdb-shipper/v11 no arranca). Es la misma configuración
+# que trae la imagen oficial. Los logs de desarrollo guardados con el esquema
+# anterior en el volumen loki-data dejan de ser consultables.
 schema_config:
   configs:
     - from: 2020-10-24
-      store: boltdb-shipper
+      store: tsdb
       object_store: filesystem
-      schema: v11
+      schema: v13
       index:
         prefix: index_
         period: 24h

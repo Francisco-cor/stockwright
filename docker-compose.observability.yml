@@ -27,13 +27,11 @@ volumes:
 services:
   # ── Prometheus ───────────────────────────────────────────────────────────
   prometheus:
-    image: prom/prometheus:v2.50.0
+    image: prom/prometheus:v3.13.7
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
       - --storage.tsdb.retention.time=15d
-      - --web.console.libraries=/usr/share/prometheus/console_libraries
-      - --web.console.templates=/usr/share/prometheus/consoles
       - --web.enable-lifecycle
     volumes:
       - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
@@ -121,7 +119,7 @@ services:
 
   # ── Loki (logs) ──────────────────────────────────────────────────────────
   loki:
-    image: grafana/loki:2.9.8
+    image: grafana/loki:3.7.11
     command: -config.file=/etc/loki/local-config.yaml
     volumes:
       - ./observability/loki/loki.yml:/etc/loki/local-config.yaml:ro
@@ -136,8 +134,9 @@ services:
         limits: *limits-medium
     restart: unless-stopped
     healthcheck:
-      test:
-        ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:3100/ready || exit 1"]
+      # La imagen de Loki 3 es distroless (sin shell ni wget); el binario trae
+      # su propio chequeo contra /ready.
+      test: ["CMD", "/usr/bin/loki", "-health"]
       interval: 10s
       timeout: 5s
       retries: 5
