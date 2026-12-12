@@ -88,7 +88,7 @@ export function StockLevelChart({ levels, limit }: Props) {
                     borderRadius: 6,
                     fontSize: 11,
                   }}
-                  formatter={(value: number, name: string) => [
+                  formatter={(value, name) => [
                     value,
                     name === "disponible" ? t("stockChart.available") : t("stockChart.reserved"),
                   ]}

@@ -101,8 +101,8 @@ export function SlaChart({ ordenes }: { ordenes: OrdenSla[] }) {
                   borderRadius: 6,
                   fontSize: 11,
                 }}
-                formatter={(value: number) => [
-                  t("sla.tooltip.count", { count: value }),
+                formatter={(value) => [
+                  t("sla.tooltip.count", { count: Number(value) }),
                   t("sla.tooltip.orders"),
                 ]}
               />
