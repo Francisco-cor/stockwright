@@ -18,7 +18,7 @@
   "dependencies": {
     "@erp/logger": "*",
     "@erp/shared-types": "*",
-    "bullmq": "^5.0.0",
+    "bullmq": "^6.7.13",
     "zod": "^4.6.7"
   },
   "devDependencies": {
