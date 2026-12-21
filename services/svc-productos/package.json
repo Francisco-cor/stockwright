@@ -30,12 +30,12 @@
     "@erp/outbox-relay": "*",
     "@erp/shared-types": "*",
     "@fastify/cors": "^11.4.3",
-    "@fastify/helmet": "^13.0.0",
+    "@fastify/helmet": "^13.2.1",
     "@fastify/rate-limit": "^10.1.0",
-    "@fastify/swagger": "^9.0.0",
+    "@fastify/swagger": "^9.10.0",
     "@fastify/swagger-ui": "^6.1.5",
     "bullmq": "^5.0.0",
-    "fastify": "^5.0.0",
+    "fastify": "^5.12.10",
     "pg": "^8.13.0",
     "uuid": "^11.0.0",
     "zod": "^4.6.7",
@@ -47,11 +47,11 @@
   "devDependencies": {
     "@types/pg": "^8.11.0",
     "@types/uuid": "^10.0.0",
-    "tsx": "^4.19.0",
+    "tsx": "^4.23.16",
     "typescript": "^5.7.0",
     "vitest": "^4.1.11",
     "@vitest/coverage-v8": "^4.1.11",
-    "testcontainers": "^12.2.2",
-    "@testcontainers/postgresql": "^12.2.2"
+    "testcontainers": "^12.2.3",
+    "@testcontainers/postgresql": "^12.2.3"
   }
 }
