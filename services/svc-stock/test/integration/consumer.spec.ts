@@ -88,6 +88,10 @@ describe("svc-stock — SAVEPOINT + FOR UPDATE (testcontainers)", () => {
   it("concurrent FOR UPDATE: segunda transacción espera (no deadlock)", async () => {
     const c1 = await pool.connect();
     const c2 = await pool.connect();
+    // El COMMIT de c1 se espera antes de liberar c1: si no, c1 vuelve al pool con
+    // el COMMIT en vuelo, afterAll cierra la conexión y pg rechaza esa promesa sin
+    // nadie que la atrape ("Connection terminated" como unhandled rejection).
+    let commit: Promise<unknown> = Promise.resolve();
     try {
       await c1.query("BEGIN");
       await c1.query("SELECT disponible FROM stock WHERE producto_id=$1 FOR UPDATE", [
@@ -97,19 +101,22 @@ describe("svc-stock — SAVEPOINT + FOR UPDATE (testcontainers)", () => {
       const c2Promise = c2.query("SELECT disponible FROM stock WHERE producto_id=$1 FOR UPDATE", [
         "11111111-1111-4111-8111-111111111001",
       ]);
-      setTimeout(() => c1.query("COMMIT").then(() => c1.release()), 200);
+      commit = new Promise((resolve, reject) => {
+        setTimeout(() => c1.query("COMMIT").then(resolve, reject), 200);
+      });
+      let timer: ReturnType<typeof setTimeout> | undefined;
       const res = await Promise.race([
         c2Promise.then(() => "ok"),
-        new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 2000)),
-      ]);
+        new Promise((_, rej) => {
+          timer = setTimeout(() => rej(new Error("timeout")), 2000);
+        }),
+      ]).finally(() => clearTimeout(timer));
       expect(res).toBe("ok");
+      await commit;
       await c2.query("ROLLBACK");
     } finally {
-      try {
-        c1.release();
-      } catch {
-        // already released after COMMIT
-      }
+      await commit.catch(() => undefined);
+      c1.release();
       c2.release();
     }
   });
